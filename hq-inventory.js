@@ -863,15 +863,26 @@
                        </div>`
                     : `<span class="text-muted">-</span>`;
 
-                // 거래 단가
+                // 거래 단가 (출고 VAT포함 입력 시 사용자가 실제 입력한 출고단가를 메인으로 표기하고 공급가를 병기하여 적정판매가와 혼선 방지)
+                const actualOutUnitPrice = tm.outVatIncluded ? tm.rawOutPrice : tm.txSupplyPrice;
                 const txPriceCell = isOut
                     ? `<div class="price-stack">
-                           <span class="price-main fw-bold" style="color:#b45309;">${fmtWon(tm.txSupplyPrice)}</span>
-                           <span class="price-sub">${tm.outVatIncluded ? `VAT포함 ${fmtWon(tm.rawOutPrice)}` : '공급가 기준'}</span>
+                           <span class="price-main fw-bold" style="color:#b45309;">${fmtWon(actualOutUnitPrice)}</span>
+                           <span class="price-sub">${tm.outVatIncluded ? `VAT포함 (공급가 ${fmtWon(tm.txSupplyPrice)})` : '공급가 기준'}</span>
                        </div>`
                     : `<div class="price-stack">
                            <span class="price-main fw-bold text-primary">${fmtWon(tm.txSupplyPrice)}</span>
                            <span class="price-sub">입고 공급가</span>
+                       </div>`;
+
+                const txTotalCell = isOut && tm.outVatIncluded
+                    ? `<div class="price-stack">
+                           <span class="price-main fw-bold">${fmtWon(tm.rawOutPrice * tm.qty)}</span>
+                           <span class="price-sub">공급가 ${fmtWon(tm.totalAmount)}</span>
+                       </div>`
+                    : `<div class="price-stack">
+                           <span class="price-main fw-bold">${fmtWon(tm.totalAmount)}</span>
+                           <span class="price-sub">공급가 합계</span>
                        </div>`;
 
                 // 판매마진 / 마진율
@@ -891,9 +902,9 @@
                         : `<span class="text-muted">-</span>`);
 
                 return `
-                    <tr class="${isChecked ? 'selected-row' : ''}" ondblclick="app.openTxEditModal(${t.id})">
+                    <tr class="${isChecked ? 'selected-row' : ''}" ondblclick="app.openTxEditModal('${escHtml(t.id)}')">
                         <td class="col-check no-print" onclick="event.stopPropagation()">
-                            <input type="checkbox" class="tx-row-check" value="${t.id}" ${isChecked ? 'checked' : ''} onchange="app.toggleSelectOne('${t.id}', this.checked)">
+                            <input type="checkbox" class="tx-row-check" value="${escHtml(t.id)}" ${isChecked ? 'checked' : ''} onchange="app.toggleSelectOne('${escHtml(t.id)}', this.checked)">
                         </td>
                         <td class="col-no">${no}</td>
                         <td class="text-center font-monospace">${escHtml(t.txDate || '-')}</td>
@@ -906,12 +917,12 @@
                         <td class="col-num pe-2">${buyCostCell}</td>
                         <td class="col-num pe-2">${targetSellCell}</td>
                         <td class="col-num pe-2">${txPriceCell}</td>
-                        <td class="col-num pe-2 fw-bold">${fmtWon(tm.totalAmount)}</td>
+                        <td class="col-num pe-2">${txTotalCell}</td>
                         <td class="col-num pe-2">${marginCell}</td>
                         <td class="text-start ps-2 no-print" onclick="event.stopPropagation()">
                             <div class="d-flex align-items-center justify-content-between gap-1">
                                 <span class="text-muted text-truncate" style="max-width: 82px;" title="${escHtml(t.remarks || '')}">${escHtml(t.remarks || '-')}</span>
-                                <button type="button" class="btn-row-edit" onclick="app.openTxEditModal(${t.id})">수정</button>
+                                <button type="button" class="btn-row-edit" onclick="app.openTxEditModal('${escHtml(t.id)}')">수정</button>
                             </div>
                         </td>
                     </tr>
@@ -946,15 +957,20 @@
         container.innerHTML = pageItems.map(t => {
             const tm = computeTxMetrics(t);
             const isOut = t.type === 'OUT';
+            const actualOutUnit = tm.outVatIncluded ? tm.rawOutPrice : tm.txSupplyPrice;
+            const actualOutSum = tm.outVatIncluded ? (tm.rawOutPrice * tm.qty) : tm.totalAmount;
             return `
-                <div class="mobile-inv-card" onclick="app.openTxEditModal(${t.id})">
+                <div class="mobile-inv-card" onclick="app.openTxEditModal('${escHtml(t.id)}')">
                     <div class="card-top-row">
                         <div class="d-flex align-items-center gap-2">
                             <span class="tx-badge ${isOut ? 'tx-badge-out' : 'tx-badge-in'}">${isOut ? '출고' : '입고'}</span>
                             <span class="small text-muted font-monospace">${escHtml(t.txDate || '')}</span>
                             <span class="supplier-badge">${escHtml(t.supplier || '-')}</span>
                         </div>
-                        <span class="fw-bold ${isOut ? 'text-danger' : 'text-primary'}">${isOut ? '-' : '+'}${fmtNum(tm.qty)}개</span>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="fw-bold ${isOut ? 'text-danger' : 'text-primary'}">${isOut ? '-' : '+'}${fmtNum(tm.qty)}개</span>
+                            <button type="button" class="btn btn-sm btn-light border py-0 px-2" style="font-size:11px;" onclick="event.stopPropagation(); app.openTxEditModal('${escHtml(t.id)}')">수정</button>
+                        </div>
                     </div>
                     <div class="card-title-row">
                         <div class="product-title">[${escHtml(t.brand || '-')}] ${escHtml(t.productName || '-')}</div>
@@ -966,12 +982,12 @@
                             <span class="price-val">${fmtWon(tm.buySupply)}</span>
                         </div>
                         <div class="price-box">
-                            <span class="price-label">적정판매가</span>
+                            <span class="price-label">적정판매가(기준)</span>
                             <span class="price-val text-primary">${tm.sellPrice > 0 ? fmtWon(tm.sellPrice) : '-'}</span>
                         </div>
                         <div class="price-box">
-                            <span class="price-label">거래단가 / 합계</span>
-                            <span class="price-val fw-bold">${fmtWon(tm.txSupplyPrice)} (${fmtWon(tm.totalAmount)})</span>
+                            <span class="price-label">${isOut ? '실제출고단가 / 합계' : '입고단가 / 합계'}</span>
+                            <span class="price-val fw-bold">${isOut ? `${fmtWon(actualOutUnit)} (${fmtWon(actualOutSum)})` : `${fmtWon(tm.txSupplyPrice)} (${fmtWon(tm.totalAmount)})`}</span>
                         </div>
                         <div class="price-box">
                             <span class="price-label">${isOut ? '실현 판매마진' : '예상 마진율'}</span>
@@ -986,10 +1002,16 @@
     // ==========================================
     // 9. 입출고 & 적정판매가·마진 일괄 전표 모달 (#voucherModal)
     // ==========================================
+    function forceHideModal(modalEl, modalInstance) {
+        if (modalEl) modalEl._isForceHiding = true;
+        const inst = modalInstance || (modalEl && window.bootstrap && window.bootstrap.Modal ? window.bootstrap.Modal.getOrCreateInstance(modalEl) : null);
+        if (inst) inst.hide();
+    }
+
     function openVoucherWithSelected(mode = 'IN') {
-        if (!voucherModal) {
-            const el = $('voucherModal');
-            if (el && window.bootstrap) voucherModal = new bootstrap.Modal(el, { backdrop: 'static', keyboard: false });
+        const el = $('voucherModal');
+        if (el && window.bootstrap) {
+            voucherModal = bootstrap.Modal.getOrCreateInstance(el, { backdrop: 'static', keyboard: false });
         }
 
         if ($('vTxDate') && !$('vTxDate').value) {
@@ -1003,6 +1025,7 @@
         if ($('chkOnlineVat')) $('chkOnlineVat').checked = true;
         if ($('chkSellVat')) $('chkSellVat').checked = true;
         if ($('chkOutVat')) $('chkOutVat').checked = true;
+        if ($('chkSyncTargetSell')) $('chkSyncTargetSell').checked = false;
 
         setVoucherMode(mode, false);
 
@@ -1038,9 +1061,9 @@
         const p = products.find(item => String(item.id) === String(productId));
         if (!p) return;
 
-        if (!voucherModal) {
-            const el = $('voucherModal');
-            if (el && window.bootstrap) voucherModal = new bootstrap.Modal(el, { backdrop: 'static', keyboard: false });
+        const el = $('voucherModal');
+        if (el && window.bootstrap) {
+            voucherModal = bootstrap.Modal.getOrCreateInstance(el, { backdrop: 'static', keyboard: false });
         }
 
         if ($('vTxDate') && !$('vTxDate').value) {
@@ -1054,6 +1077,7 @@
         if ($('chkOnlineVat')) $('chkOnlineVat').checked = true;
         if ($('chkSellVat')) $('chkSellVat').checked = true;
         if ($('chkOutVat')) $('chkOutVat').checked = true;
+        if ($('chkSyncTargetSell')) $('chkSyncTargetSell').checked = false;
 
         setVoucherMode(mode, false);
 
@@ -1067,7 +1091,42 @@
     }
 
     function setVoucherMode(mode, preserveRows = true) {
-        voucherMode = mode === 'OUT' ? 'OUT' : 'IN';
+        const nextMode = mode === 'OUT' ? 'OUT' : 'IN';
+        // 이미 활성화된 모드를 다시 클릭한 경우 사용자가 수정한 단가가 초기화되지 않도록 보호
+        if (preserveRows && voucherMode === nextMode && $('voucherTbody') && $('voucherTbody').children.length > 0) {
+            return;
+        }
+
+        // 모드 전환 전 기존 행의 품목·수량·사용자 수정 단가 스냅샷 보존
+        const rowSnapshots = [];
+        if (preserveRows && $('voucherTbody')) {
+            const prevMode = voucherMode;
+            $('voucherTbody').querySelectorAll('tr').forEach(tr => {
+                const pid = tr.dataset.productId;
+                if (!pid) return;
+                const p = products.find(x => String(x.id) === String(pid));
+                if (!p) return;
+
+                const qty = Math.max(1, parseNumber(tr.querySelector('.v-qty')?.value));
+                let customPrice = null;
+                if (prevMode === 'IN') {
+                    const sellEl = tr.querySelector('.v-sell');
+                    const enteredSell = parseNumber(sellEl?.value);
+                    if (enteredSell > 0 && (sellEl?.dataset.manual === '1' || enteredSell !== Number(p.sellPrice || p.discountPrice || 0))) {
+                        customPrice = enteredSell;
+                    }
+                } else {
+                    const outEl = tr.querySelector('.v-out-price');
+                    const enteredOut = parseNumber(outEl?.value);
+                    if (enteredOut > 0 && (outEl?.dataset.manual === '1' || enteredOut !== Number(tr.dataset.targetSellPrice || 0))) {
+                        customPrice = enteredOut;
+                    }
+                }
+                rowSnapshots.push({ product: p, qty, customPrice });
+            });
+        }
+
+        voucherMode = nextMode;
         const isOut = voucherMode === 'OUT';
 
         if ($('btnModeIn')) $('btnModeIn').className = `voucher-mode-btn ${!isOut ? 'active mode-in' : ''}`;
@@ -1091,7 +1150,7 @@
                 banner.style.background = '#fffbeb';
                 banner.style.borderColor = '#fde68a';
                 banner.style.color = '#92400e';
-                guideText.innerHTML = `<i class='bx bx-up-arrow-circle'></i> <strong>[출고 & 실시간 마진 안내]</strong> 품목을 선택하면 입고 시 설정한 <strong>적정 판매가가 자동으로 표기 및 입력</strong>되며, 출고단가를 조정하면 <strong>판매마진(₩)과 마진율(%)</strong>이 즉시 계산됩니다.`;
+                guideText.innerHTML = `<i class='bx bx-up-arrow-circle'></i> <strong>[출고 & 실시간 마진 안내]</strong> 품목 선택 시 <strong>적정 판매가가 출고단가에 자동 입력</strong>되며, 출고단가를 수정하면 <strong>수정된 실제 출고단가와 판매마진·마진율</strong>이 즉시 저장·반영됩니다.`;
             } else {
                 banner.style.background = '#eff6ff';
                 banner.style.borderColor = '#bfdbfe';
@@ -1104,25 +1163,13 @@
             $('lblVSummaryMargin').textContent = isOut ? '출고 총 판매마진 (평균 마진율):' : '적정판매가 기준 예상 마진:';
         }
 
-        // 기존 행에 선택된 품목 보존
-        const existingProducts = [];
-        if (preserveRows && $('voucherTbody')) {
-            $('voucherTbody').querySelectorAll('tr').forEach(tr => {
-                const pid = tr.dataset.productId;
-                if (pid) {
-                    const p = products.find(x => String(x.id) === String(pid));
-                    if (p) existingProducts.push(p);
-                }
-            });
-        }
-
         renderVoucherHeader();
 
         if ($('voucherTbody')) {
             $('voucherTbody').innerHTML = '';
             voucherRowCounter = 0;
-            if (existingProducts.length > 0) {
-                existingProducts.forEach(p => addVoucherRow(p));
+            if (rowSnapshots.length > 0) {
+                rowSnapshots.forEach(snap => addVoucherRow(snap.product, snap));
             } else {
                 for (let i = 0; i < 3; i++) addVoucherRow();
             }
@@ -1166,8 +1213,8 @@
                     <th style="width: 66px;">출고수량 <span class="text-danger">*</span></th>
                     <th style="width: 96px;" title="매입 원가 (VAT별도 공급가)">매입단가(공급가)</th>
                     <th style="width: 105px;" title="입고 시 입력한 인터넷 최저가 + 배송비 합계">인터넷 최저가(합계)</th>
-                    <th style="width: 115px; background:#f5f3ff;" title="입고 시 설정한 적정 판매가">설정된 적정판매가</th>
-                    <th style="width: 120px; background:#fffbeb;" title="적정 판매가가 자동으로 입력되며 자유롭게 수정 가능합니다">출고 단가 입력 <span class="text-danger">*</span></th>
+                    <th style="width: 115px; background:#f5f3ff;" title="입고 시 설정한 적정 판매가 (기준가)">설정된 적정판매가</th>
+                    <th style="width: 126px; background:#fffbeb;" title="적정 판매가가 자동으로 입력되며 자유롭게 수정 시 수정된 출고단가로 저장됩니다">실제 출고단가 입력 <span class="text-danger">*</span></th>
                     <th style="width: 115px;" title="출고단가(공급가) - 매입단가(공급가)">판매마진 (개당/총액)</th>
                     <th style="width: 78px;" title="공급가 기준 실현 마진율">마진율</th>
                     <th style="width: 102px;">출고합계(공급가)</th>
@@ -1177,7 +1224,7 @@
         }
     }
 
-    function addVoucherRow(prefillProduct = null) {
+    function addVoucherRow(prefillProduct = null, rowOptions = null) {
         const tbody = $('voucherTbody');
         if (!tbody) return;
         voucherRowCounter++;
@@ -1256,7 +1303,7 @@
                     <div class="cell-sub-hint text-end pe-1 v-target-sell-sub">출고 시 자동 표기</div>
                 </td>
                 <td style="background:#fffbeb;">
-                    <input type="text" class="form-control col-num pe-1 fw-bold text-dark v-out-price" value="0" placeholder="출고단가 입력" oninput="app.formatMoneyInput(this); app.recalcVoucherRow(${rowId})" onfocus="app.clearZero(this)">
+                    <input type="text" class="form-control col-num pe-1 fw-bold text-dark v-out-price" value="0" placeholder="출고단가 입력" oninput="app.formatMoneyInput(this); this.dataset.manual='1'; app.recalcVoucherRow(${rowId})" onfocus="app.clearZero(this)">
                     <div class="cell-sub-hint text-end pe-1 v-out-supply-hint">공급가: ₩0</div>
                 </td>
                 <td class="col-num pe-2">
@@ -1280,6 +1327,28 @@
 
         if (prefillProduct) {
             selectVoucherProduct(rowId, prefillProduct.id);
+            if (rowOptions) {
+                if (rowOptions.qty && rowOptions.qty > 0) {
+                    const qtyEl = tr.querySelector('.v-qty');
+                    if (qtyEl) qtyEl.value = rowOptions.qty;
+                }
+                if (rowOptions.customPrice && rowOptions.customPrice > 0) {
+                    if (voucherMode === 'OUT') {
+                        const outEl = tr.querySelector('.v-out-price');
+                        if (outEl) {
+                            outEl.value = fmtNum(rowOptions.customPrice);
+                            outEl.dataset.manual = '1';
+                        }
+                    } else {
+                        const sellEl = tr.querySelector('.v-sell');
+                        if (sellEl) {
+                            sellEl.value = fmtNum(rowOptions.customPrice);
+                            sellEl.dataset.manual = '1';
+                        }
+                    }
+                }
+                recalcVoucherRow(rowId);
+            }
         }
     }
 
@@ -1445,6 +1514,7 @@
                 } else {
                     outPriceInput.value = fmtNum(chkOutVat ? Math.round(m.buySupply * 1.1) : m.buySupply);
                 }
+                outPriceInput.dataset.manual = '0';
             }
         }
 
@@ -1512,6 +1582,7 @@
         const outPriceInput = tr.querySelector('.v-out-price');
         if (outPriceInput) {
             outPriceInput.value = fmtNum(chkOutVat ? (targetSellVat ? targetSell : Math.round(targetSupply * 1.1)) : targetSupply);
+            outPriceInput.dataset.manual = '0';
         }
         recalcVoucherRow(rowId);
     }
@@ -1575,11 +1646,24 @@
             const rawOutPrice = parseNumber(tr.querySelector('.v-out-price')?.value);
             const netOutSupply = toSupplyPrice(rawOutPrice, chkOutVat);
 
+            const targetSell = Number(tr.dataset.targetSellPrice) || 0;
+            const targetSellVat = tr.dataset.targetSellVat !== '0';
+            const targetRefInSameVat = targetSell > 0
+                ? (chkOutVat
+                    ? (targetSellVat ? targetSell : Math.round(targetSell * 1.1))
+                    : toSupplyPrice(targetSell, targetSellVat))
+                : 0;
+            const diffVsTarget = (targetRefInSameVat > 0 && rawOutPrice > 0) ? (rawOutPrice - targetRefInSameVat) : 0;
+
             const outSupplyHint = tr.querySelector('.v-out-supply-hint');
             if (outSupplyHint) {
-                outSupplyHint.textContent = chkOutVat
-                    ? `공급가 환산: ${fmtWon(netOutSupply)}`
-                    : `VAT포함 환산: ${fmtWon(Math.round(netOutSupply * 1.1))}`;
+                const baseHint = chkOutVat
+                    ? `공급가: ${fmtWon(netOutSupply)}`
+                    : `VAT포함: ${fmtWon(Math.round(netOutSupply * 1.1))}`;
+                const diffHint = diffVsTarget !== 0
+                    ? ` | 적정가 ${diffVsTarget > 0 ? '+' : ''}${fmtNum(diffVsTarget)}`
+                    : '';
+                outSupplyHint.textContent = baseHint + diffHint;
             }
 
             const unitMargin = netOutSupply - buySupply;
@@ -1794,6 +1878,14 @@
                 const unitMargin = netOutSupply - buySupply;
                 const marginRate = netOutSupply > 0 ? Number(((unitMargin / netOutSupply) * 100).toFixed(1)) : 0;
 
+                const syncTargetSell = $('chkSyncTargetSell') ? $('chkSyncTargetSell').checked : false;
+                const updatedTargetSell = syncTargetSell && rawOutPrice > 0
+                    ? (chkOutVat ? rawOutPrice : Math.round(netOutSupply * 1.1))
+                    : (Number(match.sellPrice || match.discountPrice) || 0);
+                const updatedTargetSellVat = syncTargetSell && rawOutPrice > 0
+                    ? 1
+                    : (match.sellVatIncluded !== undefined ? Number(match.sellVatIncluded) : 1);
+
                 items.push({
                     type: 'OUT',
                     txDate,
@@ -1811,8 +1903,9 @@
                     onlinePrice: Number(match.onlinePrice) || 0,
                     onlineShipping: Number(match.onlineShipping) || 0,
                     onlineVatIncluded: match.onlineVatIncluded !== undefined ? Number(match.onlineVatIncluded) : 1,
-                    sellPrice: Number(match.sellPrice || match.discountPrice) || 0,
-                    sellVatIncluded: match.sellVatIncluded !== undefined ? Number(match.sellVatIncluded) : 1,
+                    sellPrice: updatedTargetSell,
+                    sellVatIncluded: updatedTargetSellVat,
+                    syncSellPrice: syncTargetSell && rawOutPrice > 0,
                     buyPrice: buySupply,
                     marginAmount: unitMargin,
                     marginRate,
@@ -1842,7 +1935,7 @@
             }
 
             showToast(`${items.length}건의 ${voucherMode === 'IN' ? '입고 및 적정판매가' : '출고 및 판매마진'} 전표가 등록되었습니다!`, 'success');
-            if (voucherModal) voucherModal.hide();
+            forceHideModal($('voucherModal'), voucherModal);
             selectedInvIds.clear();
             updateSelectedUI();
             await loadAllData();
@@ -1857,9 +1950,9 @@
     // 10. 품목 마스터 단품 등록 / 수정 모달 (#productModal)
     // ==========================================
     function openNewModal() {
-        if (!productModal) {
-            const el = $('productModal');
-            if (el && window.bootstrap) productModal = new bootstrap.Modal(el, { backdrop: 'static', keyboard: false });
+        const el = $('productModal');
+        if (el && window.bootstrap) {
+            productModal = bootstrap.Modal.getOrCreateInstance(el, { backdrop: 'static', keyboard: false });
         }
         $('editId').value = '';
         if ($('modalModeTitle')) $('modalModeTitle').textContent = '본사 상품 등록 및 적정판매가 설정';
@@ -1886,9 +1979,9 @@
         const p = products.find(item => String(item.id) === String(id));
         if (!p) return;
 
-        if (!productModal) {
-            const el = $('productModal');
-            if (el && window.bootstrap) productModal = new bootstrap.Modal(el, { backdrop: 'static', keyboard: false });
+        const el = $('productModal');
+        if (el && window.bootstrap) {
+            productModal = bootstrap.Modal.getOrCreateInstance(el, { backdrop: 'static', keyboard: false });
         }
 
         const m = computeProductMetrics(p);
@@ -2014,7 +2107,7 @@
 
             if (!res.ok) throw new Error('저장 실패 (' + res.status + ')');
             showToast(editId ? '상품 및 적정판매가 정보가 수정되었습니다.' : '새 상품이 등록되었습니다.', 'success');
-            if (productModal) productModal.hide();
+            forceHideModal($('productModal'), productModal);
             await loadAllData();
         } catch (err) {
             showToast('저장 중 오류: ' + err.message, 'error');
@@ -2025,12 +2118,15 @@
     // 11. 입출고 단일 내역 수정 모달 (#txEditModal)
     // ==========================================
     function openTxEditModal(txId) {
-        const t = transactions.find(x => Number(x.id) === Number(txId));
-        if (!t) return;
+        const t = transactions.find(x => String(x.id) === String(txId));
+        if (!t) {
+            showToast('수정할 입출고 내역을 찾을 수 없습니다.', 'warning');
+            return;
+        }
 
-        if (!txEditModal) {
-            const el = $('txEditModal');
-            if (el && window.bootstrap) txEditModal = new bootstrap.Modal(el, { backdrop: 'static', keyboard: false });
+        const el = $('txEditModal');
+        if (el && window.bootstrap) {
+            txEditModal = bootstrap.Modal.getOrCreateInstance(el, { backdrop: 'static', keyboard: false });
         }
 
         const tm = computeTxMetrics(t);
@@ -2053,13 +2149,14 @@
         $('eSellPrice').value = fmtNum(tm.sellPrice);
         $('eBuyPrice').value = fmtNum(tm.buySupply);
         $('eRemarks').value = t.remarks || '';
+        if ($('eSyncSellPrice')) $('eSyncSellPrice').checked = !isOut;
 
         if ($('eRowInDetails')) $('eRowInDetails').classList.toggle('d-none', isOut);
         if ($('eRowOnlineDetails')) $('eRowOnlineDetails').classList.toggle('d-none', isOut);
         if ($('eOutVatWrap')) $('eOutVatWrap').classList.toggle('d-none', !isOut);
 
         if (isOut) {
-            if ($('lblETxPrice')) $('lblETxPrice').textContent = '출고단가';
+            if ($('lblETxPrice')) $('lblETxPrice').textContent = '실제 출고단가';
             if ($('eOutVat')) $('eOutVat').checked = tm.outVatIncluded;
             $('ePrice').value = fmtNum(tm.outVatIncluded ? tm.rawOutPrice : tm.txSupplyPrice);
         } else {
@@ -2098,10 +2195,18 @@
             netTxPrice = toSupplyPrice(rawPriceInput, outVat);
             unitMargin = netTxPrice - buySupply;
             marginRate = netTxPrice > 0 ? ((unitMargin / netTxPrice) * 100) : 0;
+            if ($('ePriceSubHint')) {
+                $('ePriceSubHint').textContent = outVat
+                    ? `공급가 환산: ${fmtWon(netTxPrice)} (합계 ${fmtWon(rawPriceInput * qty)})`
+                    : `공급가 기준 (VAT포함 환산: ${fmtWon(Math.round(netTxPrice * 1.1))})`;
+            }
         } else {
             netTxPrice = rawPriceInput;
             unitMargin = sellSupply > 0 ? (sellSupply - netTxPrice) : 0;
             marginRate = sellSupply > 0 ? ((unitMargin / sellSupply) * 100) : 0;
+            if ($('ePriceSubHint')) {
+                $('ePriceSubHint').textContent = `공급가 기준 (VAT포함 환산: ${fmtWon(Math.round(netTxPrice * 1.1))})`;
+            }
         }
 
         if ($('eTotalAmount')) $('eTotalAmount').value = fmtWon(netTxPrice * qty);
@@ -2123,6 +2228,7 @@
         const rawPriceInput = parseNumber($('ePrice')?.value);
         const outVat = (type === 'OUT' && $('eOutVat')) ? $('eOutVat').checked : false;
         const netTxPrice = type === 'OUT' ? toSupplyPrice(rawPriceInput, outVat) : rawPriceInput;
+        const syncSellPrice = $('eSyncSellPrice') ? $('eSyncSellPrice').checked : false;
 
         const unitMargin = type === 'OUT' ? (netTxPrice - buySupply) : (sellSupply > 0 ? sellSupply - netTxPrice : 0);
         const marginRate = type === 'OUT'
@@ -2147,6 +2253,7 @@
             onlineVatIncluded: 1,
             sellPrice,
             sellVatIncluded: 1,
+            syncSellPrice,
             buyPrice: type === 'IN' ? netTxPrice : buySupply,
             marginAmount: unitMargin,
             marginRate,
@@ -2159,9 +2266,12 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
-            if (!res.ok) throw new Error('내역 수정 실패');
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.error || '내역 수정 실패');
+            }
             showToast('입출고 내역 및 재고/마진 정보가 업데이트되었습니다.', 'success');
-            if (txEditModal) txEditModal.hide();
+            forceHideModal($('txEditModal'), txEditModal);
             await loadAllData();
         } catch (err) {
             showToast('수정 오류: ' + err.message, 'error');
@@ -2231,11 +2341,17 @@
         if (!confirm(`선택한 ${set.size}건의 ${label}을(를) 정말 삭제하시겠습니까?`)) return;
 
         try {
-            for (const id of set) {
-                const endpoint = activeWorkspace === 'inventory'
-                    ? `${API_BASE}/products/${id}`
-                    : `${API_BASE}/transactions/${id}`;
-                await authFetch(endpoint, { method: 'DELETE' });
+            const endpoint = activeWorkspace === 'inventory'
+                ? `${API_BASE}/products/delete`
+                : `${API_BASE}/transactions/delete`;
+            const res = await authFetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids: Array.from(set) })
+            });
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.error || '삭제 요청 실패 (' + res.status + ')');
             }
             set.clear();
             updateSelectedUI();
@@ -2363,7 +2479,8 @@
                     '수량': tm.qty,
                     '매입단가(원가/공급가)': tm.buySupply,
                     '인터넷최저가(합계)': tm.onlineTotal,
-                    '적정판매가': tm.sellPrice,
+                    '적정판매가(기준)': tm.sellPrice,
+                    '실제거래단가(입력기준)': t.type === 'OUT' && tm.outVatIncluded ? tm.rawOutPrice : tm.txSupplyPrice,
                     '거래단가(공급가)': tm.txSupplyPrice,
                     '총거래액(공급가)': tm.totalAmount,
                     '개당마진(공급가기준)': tm.unitMargin,
@@ -2670,13 +2787,13 @@
     // ==========================================
     document.addEventListener('DOMContentLoaded', () => {
         if ($('productModal') && window.bootstrap) {
-            productModal = new bootstrap.Modal($('productModal'), { keyboard: true });
+            productModal = bootstrap.Modal.getOrCreateInstance($('productModal'), { backdrop: 'static', keyboard: false });
         }
         if ($('voucherModal') && window.bootstrap) {
-            voucherModal = new bootstrap.Modal($('voucherModal'), { keyboard: true });
+            voucherModal = bootstrap.Modal.getOrCreateInstance($('voucherModal'), { backdrop: 'static', keyboard: false });
         }
         if ($('txEditModal') && window.bootstrap) {
-            txEditModal = new bootstrap.Modal($('txEditModal'), { keyboard: true });
+            txEditModal = bootstrap.Modal.getOrCreateInstance($('txEditModal'), { backdrop: 'static', keyboard: false });
         }
 
         // 재고 그리드 정렬 클릭

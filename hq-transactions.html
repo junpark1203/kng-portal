@@ -11,7 +11,7 @@
     <!-- Common Design Systems -->
     <link rel="stylesheet" href="./Common/css/erp-grid.css">
     <!-- 모듈 전용 고도화 ECOUNT ERP 스타일시트 -->
-    <link rel="stylesheet" href="hq-inventory.css?v=20261028_2">
+    <link rel="stylesheet" href="hq-inventory.css?v=20261202_1">
 </head>
 <body>
 
@@ -363,8 +363,8 @@
                         <th class="sortable text-center" data-txsort="qty" style="width: 60px;">수량 <i class='bx bx-sort sort-icon'></i></th>
                         <th class="col-num pe-2" style="width: 110px;" title="매입 공급가 원가 (입고 시 상품가+운임)">매입단가(원가)</th>
                         <th class="col-num pe-2" style="width: 118px;" title="설정된 적정 판매가 및 인터넷 최저가">적정판매가(기준)</th>
-                        <th class="sortable col-num pe-2" data-txsort="price" style="width: 112px;" title="실제 입출고 거래 단가">거래 단가 <i class='bx bx-sort sort-icon'></i></th>
-                        <th class="sortable col-num pe-2" data-txsort="totalAmount" style="width: 115px;" title="수량 × 거래단가(공급가)">총 거래액(공급가) <i class='bx bx-sort sort-icon'></i></th>
+                        <th class="sortable col-num pe-2" data-txsort="price" style="width: 122px;" title="실제 입출고 거래 단가 (VAT포함 출고 시 입력단가 및 공급가 병기)">거래 단가 <i class='bx bx-sort sort-icon'></i></th>
+                        <th class="sortable col-num pe-2" data-txsort="totalAmount" style="width: 120px;" title="실제 거래 합계 및 공급가 합계">총 거래액 <i class='bx bx-sort sort-icon'></i></th>
                         <th class="sortable col-num pe-2" data-txsort="totalMargin" style="width: 125px;" title="출고 시 실현된 총 판매마진 및 마진율 (입고 시 예상마진율)">판매마진 / 마진율 <i class='bx bx-sort sort-icon'></i></th>
                         <th class="text-start ps-2 no-print" style="width: 130px;">비고 / 관리</th>
                     </tr>
@@ -514,8 +514,11 @@
                                             <label class="d-flex align-items-center gap-1 small fw-bold text-primary" style="cursor:pointer;" title="체크 시 적정판매가(VAT포함) 금액 그대로 출고단가에 입력되며, 마진 및 마진율 계산 시에는 자동으로 공급가(/1.1)로 환산하여 매입단가(공급가)를 차감합니다.">
                                                 <input type="checkbox" id="chkOutVat" checked onchange="app.recalcAllVoucherRows()"> 출고단가 부가세(VAT) 포함 입력
                                             </label>
+                                            <label class="d-flex align-items-center gap-1 small fw-bold text-success" style="cursor:pointer;" title="체크 시 이번에 수정하여 입력한 출고단가를 해당 품목의 기본 적정판매가로도 함께 갱신합니다.">
+                                                <input type="checkbox" id="chkSyncTargetSell"> 수정 단가를 품목 [적정판매가]에도 반영
+                                            </label>
                                             <span class="small text-muted">
-                                                <i class='bx bx-check-shield text-success'></i> 마진 계산은 항상 <strong>공급가(VAT별도) 통일 기준</strong>으로 10% 착시 없이 정밀 산출됩니다.
+                                                <i class='bx bx-check-shield text-success'></i> 마진 계산은 <strong>공급가(VAT별도) 통일 기준</strong>으로 산출됩니다.
                                             </span>
                                         </div>
                                     </td>
@@ -802,7 +805,14 @@
                                     <tr>
                                         <th>수량 <span class="text-danger">*</span></th>
                                         <td><input type="number" class="form-control col-num pe-2 fw-bold text-primary" id="eQty" min="1" required oninput="app.recalcTxEditModal();"></td>
-                                        <th>적정 판매가 (VAT포함)</th>
+                                        <th>
+                                            적정 판매가 (VAT포함)
+                                            <div class="mt-1">
+                                                <label class="d-inline-flex align-items-center gap-1 fw-normal text-success" style="font-size:10px; cursor:pointer;" title="체크 시 수정한 적정판매가를 품목 마스터에도 함께 반영합니다.">
+                                                    <input type="checkbox" id="eSyncSellPrice" checked> 품목 마스터 반영
+                                                </label>
+                                            </div>
+                                        </th>
                                         <td><input type="text" class="form-control col-num pe-2 text-primary fw-semibold" id="eSellPrice" placeholder="0" oninput="app.formatMoneyInput(this); app.recalcTxEditModal();"></td>
                                     </tr>
                                     <tr>
@@ -818,6 +828,7 @@
                                         </th>
                                         <td>
                                             <input type="text" class="form-control col-num pe-2 fw-bold" id="ePrice" required oninput="app.formatMoneyInput(this); app.recalcTxEditModal();">
+                                            <div class="cell-sub-hint text-end pe-1" id="ePriceSubHint">공급가: ₩0</div>
                                         </td>
                                     </tr>
                                     <tr>
@@ -865,6 +876,6 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="./Common/js/erp-grid-resizer.js"></script>
-    <script src="hq-inventory.js?v=20261028_2"></script>
+    <script src="hq-inventory.js?v=20261202_1"></script>
 </body>
 </html>

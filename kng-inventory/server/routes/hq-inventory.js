@@ -354,6 +354,14 @@ router.post('/products/delete', (req, res) => {
     });
 });
 
+// 상품 삭제 (단건 REST 호환)
+router.delete('/products/:id', (req, res) => {
+    db.run('DELETE FROM hq_products WHERE id = ?', [req.params.id], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: '삭제 성공', deletedCount: this.changes });
+    });
+});
+
 // ==========================================
 // 입출고 내역 API
 // ==========================================
@@ -462,6 +470,7 @@ router.post('/transactions', (req, res) => {
                                 onlineShipping = CASE WHEN ? > 0 OR ? > 0 THEN ? ELSE onlineShipping END,
                                 onlineVatIncluded = ?,
                                 sellPrice = CASE WHEN ? > 0 THEN ? ELSE sellPrice END,
+                                discountPrice = CASE WHEN ? > 0 THEN ? ELSE discountPrice END,
                                 sellVatIncluded = ?,
                                 updatedAt = ?
                             WHERE id = ?`,
@@ -474,9 +483,19 @@ router.post('/transactions', (req, res) => {
                             onlinePrice, onlineShipping, onlineShipping,
                             onlineVatIncluded,
                             sellPrice, sellPrice,
+                            sellPrice, sellPrice,
                             sellVatIncluded,
                             now, t.productId
                         ]);
+                } else if (t.syncSellPrice && sellPrice > 0) {
+                    db.run(`UPDATE hq_products SET
+                                stock = stock + ?,
+                                sellPrice = ?,
+                                discountPrice = ?,
+                                sellVatIncluded = ?,
+                                updatedAt = ?
+                            WHERE id = ?`,
+                        [stockDelta, sellPrice, sellPrice, sellVatIncluded, now, t.productId]);
                 } else {
                     db.run('UPDATE hq_products SET stock = stock + ?, updatedAt = ? WHERE id = ?',
                         [stockDelta, now, t.productId]);
@@ -581,6 +600,7 @@ router.post('/transactions/bulk', async (req, res) => {
                                     onlineShipping = CASE WHEN ? > 0 OR ? > 0 THEN ? ELSE onlineShipping END,
                                     onlineVatIncluded = ?,
                                     sellPrice = CASE WHEN ? > 0 THEN ? ELSE sellPrice END,
+                                    discountPrice = CASE WHEN ? > 0 THEN ? ELSE discountPrice END,
                                     sellVatIncluded = ?,
                                     updatedAt = ?
                                 WHERE id = ?`,
@@ -593,9 +613,19 @@ router.post('/transactions/bulk', async (req, res) => {
                             onlinePrice, onlineShipping, onlineShipping,
                             onlineVatIncluded,
                             sellPrice, sellPrice,
+                            sellPrice, sellPrice,
                             sellVatIncluded,
                             now, productId
                         ]);
+                } else if (t.syncSellPrice && sellPrice > 0) {
+                    await dbRun(`UPDATE hq_products SET
+                                    stock = stock + ?,
+                                    sellPrice = ?,
+                                    discountPrice = ?,
+                                    sellVatIncluded = ?,
+                                    updatedAt = ?
+                                WHERE id = ?`,
+                        [stockDelta, sellPrice, sellPrice, sellVatIncluded, now, productId]);
                 } else {
                     await dbRun('UPDATE hq_products SET stock = stock + ?, updatedAt = ? WHERE id = ?', [stockDelta, now, productId]);
                 }
@@ -636,7 +666,10 @@ router.put('/transactions/:id', (req, res) => {
         const freight = Number(t.freight !== undefined ? t.freight : old.freight) || 0;
         const onlinePrice = Number(t.onlinePrice !== undefined ? t.onlinePrice : old.onlinePrice) || 0;
         const onlineShipping = Number(t.onlineShipping !== undefined ? t.onlineShipping : old.onlineShipping) || 0;
+        const onlineVatIncluded = t.onlineVatIncluded !== undefined ? (t.onlineVatIncluded ? 1 : 0) : (old.onlineVatIncluded ?? 1);
         const sellPrice = Number(t.sellPrice !== undefined ? t.sellPrice : old.sellPrice) || 0;
+        const sellVatIncluded = t.sellVatIncluded !== undefined ? (t.sellVatIncluded ? 1 : 0) : (old.sellVatIncluded ?? 1);
+        const outVatIncluded = t.outVatIncluded !== undefined ? (t.outVatIncluded ? 1 : 0) : (old.outVatIncluded ?? 1);
         const rawOutPrice = Number(t.rawOutPrice !== undefined ? t.rawOutPrice : (old.rawOutPrice || price)) || 0;
 
         let marginAmount = t.marginAmount !== undefined ? Number(t.marginAmount) : (old.marginAmount || 0);
@@ -649,108 +682,137 @@ router.put('/transactions/:id', (req, res) => {
         const sql = `UPDATE hq_transactions SET
                         type=?, txDate=?, supplier=?, brand=?, productName=?, color=?, size=?,
                         qty=?, price=?, buyPrice=?, basePrice=?, freight=?,
-                        onlinePrice=?, onlineShipping=?, sellPrice=?, rawOutPrice=?,
+                        onlinePrice=?, onlineShipping=?, onlineVatIncluded=?,
+                        sellPrice=?, sellVatIncluded=?, outVatIncluded=?, rawOutPrice=?,
                         marginAmount=?, marginRate=?, remarks=?
                      WHERE id=?`;
         const params = [
             type, t.txDate||old.txDate, t.supplier||'', t.brand||'', t.productName||'',
             t.color||'', t.size||'', qty, price,
             buyPrice, basePrice, freight,
-            onlinePrice, onlineShipping, sellPrice, rawOutPrice,
+            onlinePrice, onlineShipping, onlineVatIncluded,
+            sellPrice, sellVatIncluded, outVatIncluded, rawOutPrice,
             marginAmount, marginRate,
             t.remarks !== undefined ? t.remarks : (old.remarks || ''), id
         ];
 
-        db.run(sql, params, function(err2) {
-            if (err2) return res.status(500).json({ error: err2.message });
-            if (this.changes === 0) return res.status(404).json({ error: '내역을 찾을 수 없습니다.' });
+        db.serialize(() => {
+            db.run(sql, params, function(err2) {
+                if (err2) return res.status(500).json({ error: err2.message });
+                if (this.changes === 0) return res.status(404).json({ error: '내역을 찾을 수 없습니다.' });
 
-            // 재고 롤백 & 재적용
-            if (old.productId) {
-                const oldDelta = old.type === 'IN' ? -old.qty : old.qty;
-                db.run('UPDATE hq_products SET stock = stock + ? WHERE id = ?', [oldDelta, old.productId]);
-            }
-            const productId = t.productId || old.productId;
-            if (productId) {
-                const newDelta = type === 'IN' ? qty : -qty;
-                if (type === 'IN') {
-                    db.run(`UPDATE hq_products SET
-                                stock = stock + ?,
-                                buyPrice = CASE WHEN ? > 0 THEN ? ELSE buyPrice END,
-                                basePrice = CASE WHEN ? > 0 THEN ? ELSE basePrice END,
-                                freight = CASE WHEN ? >= 0 AND ? > 0 THEN ? ELSE freight END,
-                                onlinePrice = CASE WHEN ? > 0 THEN ? ELSE onlinePrice END,
-                                onlineShipping = CASE WHEN ? > 0 OR ? > 0 THEN ? ELSE onlineShipping END,
-                                sellPrice = CASE WHEN ? > 0 THEN ? ELSE sellPrice END,
-                                updatedAt = ?
-                            WHERE id = ?`,
-                        [
-                            newDelta,
-                            price, price,
-                            basePrice, basePrice,
-                            freight, price, freight,
-                            onlinePrice, onlinePrice,
-                            onlinePrice, onlineShipping, onlineShipping,
-                            sellPrice, sellPrice,
-                            now, productId
-                        ]);
-                } else {
-                    db.run('UPDATE hq_products SET stock = stock + ?, updatedAt = ? WHERE id = ?', [newDelta, now, productId]);
+                // 재고 롤백 & 재적용
+                if (old.productId) {
+                    const oldDelta = old.type === 'IN' ? -old.qty : old.qty;
+                    db.run('UPDATE hq_products SET stock = stock + ? WHERE id = ?', [oldDelta, old.productId]);
                 }
-            }
+                const productId = t.productId || old.productId;
+                if (productId) {
+                    const newDelta = type === 'IN' ? qty : -qty;
+                    if (type === 'IN') {
+                        db.run(`UPDATE hq_products SET
+                                    stock = stock + ?,
+                                    buyPrice = CASE WHEN ? > 0 THEN ? ELSE buyPrice END,
+                                    basePrice = CASE WHEN ? > 0 THEN ? ELSE basePrice END,
+                                    freight = CASE WHEN ? >= 0 AND ? > 0 THEN ? ELSE freight END,
+                                    onlinePrice = CASE WHEN ? > 0 THEN ? ELSE onlinePrice END,
+                                    onlineShipping = CASE WHEN ? > 0 OR ? > 0 THEN ? ELSE onlineShipping END,
+                                    onlineVatIncluded = ?,
+                                    sellPrice = CASE WHEN ? > 0 THEN ? ELSE sellPrice END,
+                                    discountPrice = CASE WHEN ? > 0 THEN ? ELSE discountPrice END,
+                                    sellVatIncluded = ?,
+                                    updatedAt = ?
+                                WHERE id = ?`,
+                            [
+                                newDelta,
+                                price, price,
+                                basePrice, basePrice,
+                                freight, price, freight,
+                                onlinePrice, onlinePrice,
+                                onlinePrice, onlineShipping, onlineShipping,
+                                onlineVatIncluded,
+                                sellPrice, sellPrice,
+                                sellPrice, sellPrice,
+                                sellVatIncluded,
+                                now, productId
+                            ]);
+                    } else if (t.syncSellPrice && sellPrice > 0) {
+                        db.run(`UPDATE hq_products SET
+                                    stock = stock + ?,
+                                    sellPrice = ?,
+                                    discountPrice = ?,
+                                    sellVatIncluded = ?,
+                                    updatedAt = ?
+                                WHERE id = ?`,
+                            [newDelta, sellPrice, sellPrice, sellVatIncluded, now, productId]);
+                    } else {
+                        db.run('UPDATE hq_products SET stock = stock + ?, updatedAt = ? WHERE id = ?', [newDelta, now, productId]);
+                    }
+                }
 
-            // 메트릭 롤백 & 재적용
-            const oldTotal = old.qty * old.price;
-            const newTotal = qty * price;
-            if (old.type === 'IN') {
-                db.run('UPDATE hq_metrics SET value = value - ? WHERE key = ?', [oldTotal, 'totalCost']);
-            } else {
-                db.run('UPDATE hq_metrics SET value = value - ? WHERE key = ?', [oldTotal, 'totalRevenue']);
-            }
-            if (type === 'IN') {
-                db.run('UPDATE hq_metrics SET value = value + ? WHERE key = ?', [newTotal, 'totalCost']);
-            } else {
-                db.run('UPDATE hq_metrics SET value = value + ? WHERE key = ?', [newTotal, 'totalRevenue']);
-            }
+                // 메트릭 롤백 & 재적용
+                const oldTotal = old.qty * old.price;
+                const newTotal = qty * price;
+                if (old.type === 'IN') {
+                    db.run('UPDATE hq_metrics SET value = value - ? WHERE key = ?', [oldTotal, 'totalCost']);
+                } else {
+                    db.run('UPDATE hq_metrics SET value = value - ? WHERE key = ?', [oldTotal, 'totalRevenue']);
+                }
+                if (type === 'IN') {
+                    db.run('UPDATE hq_metrics SET value = value + ? WHERE key = ?', [newTotal, 'totalCost']);
+                } else {
+                    db.run('UPDATE hq_metrics SET value = value + ? WHERE key = ?', [newTotal, 'totalRevenue']);
+                }
 
-            res.json({ message: '수정 성공' });
+                db.get('SELECT 1', () => {
+                    res.json({ message: '수정 성공' });
+                });
+            });
         });
     });
 });
 
-// 입출고 내역 삭제 (재고 롤백 + 메트릭 롤백)
-router.post('/transactions/delete', (req, res) => {
-    const { ids } = req.body;
+// 입출고 내역 삭제 헬퍼
+function deleteTransactionsByIds(ids, res) {
     if (!ids || !Array.isArray(ids) || ids.length === 0) {
         return res.status(400).json({ error: '삭제할 ID 배열이 필요합니다.' });
     }
 
     const placeholders = ids.map(() => '?').join(',');
-    // 삭제 전 데이터 조회 (롤백용)
     db.all(`SELECT * FROM hq_transactions WHERE id IN (${placeholders})`, ids, (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
 
         const now = new Date().toISOString();
-        rows.forEach(old => {
-            // 재고 롤백
-            if (old.productId) {
-                const rollback = old.type === 'IN' ? -old.qty : old.qty;
-                db.run('UPDATE hq_products SET stock = stock + ?, updatedAt = ? WHERE id = ?', [rollback, now, old.productId]);
-            }
-            // 메트릭 롤백
-            const total = old.qty * old.price;
-            if (old.type === 'IN') {
-                db.run('UPDATE hq_metrics SET value = value - ? WHERE key = ?', [total, 'totalCost']);
-            } else {
-                db.run('UPDATE hq_metrics SET value = value - ? WHERE key = ?', [total, 'totalRevenue']);
-            }
-        });
+        db.serialize(() => {
+            rows.forEach(old => {
+                if (old.productId) {
+                    const rollback = old.type === 'IN' ? -old.qty : old.qty;
+                    db.run('UPDATE hq_products SET stock = stock + ?, updatedAt = ? WHERE id = ?', [rollback, now, old.productId]);
+                }
+                const total = old.qty * old.price;
+                if (old.type === 'IN') {
+                    db.run('UPDATE hq_metrics SET value = value - ? WHERE key = ?', [total, 'totalCost']);
+                } else {
+                    db.run('UPDATE hq_metrics SET value = value - ? WHERE key = ?', [total, 'totalRevenue']);
+                }
+            });
 
-        db.run(`DELETE FROM hq_transactions WHERE id IN (${placeholders})`, ids, function(err2) {
-            if (err2) return res.status(500).json({ error: err2.message });
-            res.json({ message: '삭제 성공', deletedCount: this.changes });
+            db.run(`DELETE FROM hq_transactions WHERE id IN (${placeholders})`, ids, function(err2) {
+                if (err2) return res.status(500).json({ error: err2.message });
+                res.json({ message: '삭제 성공', deletedCount: this.changes });
+            });
         });
     });
+}
+
+// 입출고 내역 삭제 (다중)
+router.post('/transactions/delete', (req, res) => {
+    deleteTransactionsByIds(req.body.ids, res);
+});
+
+// 입출고 내역 삭제 (단건 REST 호환)
+router.delete('/transactions/:id', (req, res) => {
+    deleteTransactionsByIds([req.params.id], res);
 });
 
 // ==========================================
