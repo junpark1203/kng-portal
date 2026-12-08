@@ -358,6 +358,7 @@ router.post('/uploads/cleanup', (req, res) => {
 
 // 1. 공고 목록 조회 (검색, 상태필터, 정렬)
 router.get('/bids', async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
         const { status, query, sort } = req.query;
         let whereClauses = [];
@@ -434,6 +435,7 @@ router.get('/bids', async (req, res) => {
 
 // 2. 단일 공고 상세 조회 (공고정보 + 품목 전체)
 router.get('/bids/:id', async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
         const bid = await dbGet('SELECT * FROM gongsaero_bids WHERE id = ?', [req.params.id]);
         if (!bid) {
@@ -456,6 +458,7 @@ router.get('/bids/:id', async (req, res) => {
 
 // 3. 품목별 투찰 히스토리 전용 검색 (핵심 차별화 기능)
 router.get('/items/history', async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
         const { query, limit = 100 } = req.query;
         let whereClauses = [];
@@ -613,8 +616,7 @@ router.post('/bids', async (req, res) => {
                     }
 
                     if (processedItems.length === 0) {
-                        db.run('COMMIT');
-                        return resolve();
+                        return db.run('COMMIT', (cErr) => cErr ? reject(cErr) : resolve());
                     }
 
                     const itemSql = `
@@ -641,8 +643,7 @@ router.post('/bids', async (req, res) => {
                             }
                             completed++;
                             if (completed === processedItems.length && !hasErr) {
-                                db.run('COMMIT');
-                                resolve();
+                                db.run('COMMIT', (cErr) => cErr ? reject(cErr) : resolve());
                             }
                         });
                     }
@@ -784,8 +785,7 @@ router.put('/bids/:id', async (req, res) => {
                         }
 
                         if (processedItems.length === 0) {
-                            db.run('COMMIT');
-                            return resolve();
+                            return db.run('COMMIT', (cErr) => cErr ? reject(cErr) : resolve());
                         }
 
                         const itemSql = `
@@ -812,8 +812,7 @@ router.put('/bids/:id', async (req, res) => {
                                 }
                                 completed++;
                                 if (completed === processedItems.length && !hasErr) {
-                                    db.run('COMMIT');
-                                    resolve();
+                                    db.run('COMMIT', (cErr) => cErr ? reject(cErr) : resolve());
                                 }
                             });
                         }

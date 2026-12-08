@@ -554,6 +554,26 @@ body {
     z-index: 5;
 }
 
+.erp-dt-split {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 26px;
+}
+
+.erp-dt-split .erp-dt-date {
+    flex: 1.15;
+    min-width: 0;
+    padding: 2px 4px !important;
+    border-right: 1px dashed var(--border-light) !important;
+}
+
+.erp-dt-split .erp-dt-time {
+    flex: 0.95;
+    min-width: 0;
+    padding: 2px 4px !important;
+}
+
 .erp-form-table input[type="number"],
 #itemsInputTable input[type="number"] {
     -moz-appearance: textfield;

@@ -83,6 +83,19 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+function formatLocalDate(d = new Date()) {
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+}
+
+function formatLocalNowIsoMinute(d = new Date()) {
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    return `${formatLocalDate(d)}T${hh}:${mi}`;
+}
+
 function resolveAttachmentUrl(attOrUrl) {
     if (!attOrUrl) return '';
     if (typeof attOrUrl === 'object') {
@@ -449,6 +462,7 @@ const app = {
             if (sort) url.searchParams.append('sort', sort);
 
             const res = await fetch(url.toString(), {
+                cache: 'no-store',
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             if (!res.ok) throw new Error('데이터 조회 실패');
@@ -478,17 +492,17 @@ const app = {
         const now = new Date();
 
         if (this.currentDatePreset === 'today') {
-            const todayStr = now.toISOString().slice(0, 10);
+            const todayStr = formatLocalDate(now);
             filtered = filtered.filter(b => (b.bid_deadline || '').startsWith(todayStr) || (b.created_at || '').startsWith(todayStr));
         } else if (this.currentDatePreset === 'week') {
             const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-            filtered = filtered.filter(b => new Date(b.created_at || b.bid_deadline) >= weekAgo);
+            filtered = filtered.filter(b => new Date(String(b.created_at || b.bid_deadline || '').replace(' ', 'T')) >= weekAgo);
         } else if (this.currentDatePreset === 'month') {
-            const currentMonth = now.toISOString().slice(0, 7);
+            const currentMonth = formatLocalDate(now).slice(0, 7);
             filtered = filtered.filter(b => (b.bid_deadline || '').startsWith(currentMonth) || (b.created_at || '').startsWith(currentMonth));
         } else if (this.currentDatePreset === 'prev_month') {
             const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-            const prevMonthStr = prev.toISOString().slice(0, 7);
+            const prevMonthStr = formatLocalDate(prev).slice(0, 7);
             filtered = filtered.filter(b => (b.bid_deadline || '').startsWith(prevMonthStr) || (b.created_at || '').startsWith(prevMonthStr));
         }
 
@@ -595,19 +609,24 @@ const app = {
 
             // 마감시간 카운트다운
             let deadlineHtml = '-';
-            if (b.bid_deadline) {
-                const deadlineDate = new Date(b.bid_deadline);
-                const diffMs = deadlineDate - now;
-                const formattedDate = b.bid_deadline.replace('T', ' ').substring(5, 16);
-                
-                if (diffMs > 0) {
-                    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-                    let remainStr = diffHours > 24 
-                        ? `D-${Math.ceil(diffHours / 24)}` 
-                        : `${diffHours}h 남음`;
-                    deadlineHtml = `<div>${formattedDate}</div><span class="badge bg-warning-subtle text-warning border" style="font-size:9.5px; padding:1px 4px;">${remainStr}</span>`;
+            if (b.bid_deadline && String(b.bid_deadline).trim()) {
+                const normDeadline = String(b.bid_deadline).trim().replace(' ', 'T');
+                const deadlineDate = new Date(normDeadline);
+                const formattedDate = normDeadline.replace('T', ' ').substring(5, 16);
+
+                if (!isNaN(deadlineDate.getTime())) {
+                    const diffMs = deadlineDate - now;
+                    if (diffMs > 0) {
+                        const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+                        const remainStr = diffHours > 24
+                            ? `D-${Math.ceil(diffHours / 24)}`
+                            : `${diffHours}h 남음`;
+                        deadlineHtml = `<div>${escapeHtml(formattedDate)}</div><span class="badge bg-warning-subtle text-warning border" style="font-size:9.5px; padding:1px 4px;">${remainStr}</span>`;
+                    } else {
+                        deadlineHtml = `<div>${escapeHtml(formattedDate)}</div><span class="badge bg-secondary-subtle text-secondary border" style="font-size:9.5px; padding:1px 4px;">마감</span>`;
+                    }
                 } else {
-                    deadlineHtml = `<div>${formattedDate}</div><span class="badge bg-secondary-subtle text-secondary border" style="font-size:9.5px; padding:1px 4px;">마감</span>`;
+                    deadlineHtml = `<div>${escapeHtml(formattedDate)}</div>`;
                 }
             }
 
@@ -760,6 +779,7 @@ const app = {
             if (query) url.searchParams.append('query', query);
 
             const res = await fetch(url.toString(), {
+                cache: 'no-store',
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             if (!res.ok) throw new Error('품목 이력 조회 실패');
@@ -1000,6 +1020,88 @@ const app = {
         }
     },
 
+    // ── 모달 날짜·시간 분리 입력 동기화 및 불완전 입력 검증 ──
+    getDefaultTimeForField: function(baseId) {
+        if (baseId === 'formIssueDate') return '09:00';
+        if (baseId === 'formDeliveryDeadline') return '18:00';
+        return '17:00';
+    },
+
+    setModalDateTime: function(baseId, rawVal) {
+        const dateEl = document.getElementById(baseId + 'Date');
+        const timeEl = document.getElementById(baseId + 'Time');
+        const hiddenEl = document.getElementById(baseId);
+        const norm = String(rawVal || '').trim().replace(' ', 'T');
+        const dateMatch = norm.match(/^(\d{4}-\d{2}-\d{2})/);
+        const timeMatch = norm.match(/T(\d{2}:\d{2})/);
+        const datePart = dateMatch ? dateMatch[1] : '';
+        const fallbackTime = this.getDefaultTimeForField(baseId);
+        const timePart = datePart ? (timeMatch ? timeMatch[1] : fallbackTime) : '';
+
+        if (dateEl) dateEl.value = datePart;
+        if (timeEl) timeEl.value = timePart;
+        if (hiddenEl) hiddenEl.value = datePart ? `${datePart}T${timePart}` : '';
+    },
+
+    syncModalDateTime: function(baseId, defaultTime = null, source = 'date') {
+        const dateEl = document.getElementById(baseId + 'Date');
+        const timeEl = document.getElementById(baseId + 'Time');
+        const hiddenEl = document.getElementById(baseId);
+        if (!dateEl || !timeEl || !hiddenEl) return;
+
+        const fallback = defaultTime || this.getDefaultTimeForField(baseId);
+
+        if (source === 'date') {
+            if (dateEl.value && !timeEl.value && !(timeEl.validity && timeEl.validity.badInput)) {
+                timeEl.value = fallback;
+            } else if (!dateEl.value && !(dateEl.validity && dateEl.validity.badInput)) {
+                timeEl.value = '';
+            }
+        }
+
+        if (dateEl.value) {
+            const effectiveTime = timeEl.value || fallback;
+            hiddenEl.value = `${dateEl.value}T${effectiveTime}`;
+        } else {
+            hiddenEl.value = '';
+        }
+    },
+
+    validateModalDateTimes: function() {
+        const fields = [
+            { id: 'formIssueDate', label: '발행 일시', fallbackTime: '09:00' },
+            { id: 'formBidDeadline', label: '투찰 마감', fallbackTime: '17:00' },
+            { id: 'formDeliveryDeadline', label: '납품 기한', fallbackTime: '18:00' }
+        ];
+
+        for (const f of fields) {
+            const dateEl = document.getElementById(f.id + 'Date');
+            const timeEl = document.getElementById(f.id + 'Time');
+            if (!dateEl || !timeEl) continue;
+
+            if (dateEl.validity && dateEl.validity.badInput) {
+                alert(`[${f.label}] 날짜 입력이 완료되지 않았습니다.\n연·월·일을 모두 선택하거나 입력해주세요.`);
+                dateEl.focus();
+                return false;
+            }
+            if (timeEl.validity && timeEl.validity.badInput) {
+                alert(`[${f.label}] 시간 입력이 완료되지 않았습니다.\n오전/오후 및 시:분을 모두 입력해주세요.`);
+                timeEl.focus();
+                return false;
+            }
+            if (!dateEl.value && timeEl.value) {
+                alert(`[${f.label}] 시간만 입력되어 있습니다.\n날짜를 함께 선택해주세요.`);
+                dateEl.focus();
+                return false;
+            }
+            if (dateEl.value && !timeEl.value) {
+                timeEl.value = f.fallbackTime;
+            }
+            this.syncModalDateTime(f.id, f.fallbackTime, 'validate');
+        }
+        return true;
+    },
+
     // ── 공고 등록 모달 열기 ──
     openNewBidModal: function() {
         document.getElementById('modalTitle').innerText = '새 입찰공고 등록 및 투찰 전표 작성';
@@ -1008,9 +1110,9 @@ const app = {
         document.getElementById('formClientName').value = '';
         document.getElementById('formBidType').value = '공개 입찰';
         document.getElementById('formUrgency').value = '일반';
-        document.getElementById('formIssueDate').value = new Date().toISOString().slice(0, 16);
-        document.getElementById('formBidDeadline').value = '';
-        document.getElementById('formDeliveryDeadline').value = '';
+        this.setModalDateTime('formIssueDate', formatLocalNowIsoMinute());
+        this.setModalDateTime('formBidDeadline', '');
+        this.setModalDateTime('formDeliveryDeadline', '');
         document.getElementById('formStatus').value = '입찰중';
         document.getElementById('formDeliveryAddress').value = '';
         document.getElementById('formDeliveryCondition').value = '하차도';
@@ -1037,6 +1139,7 @@ const app = {
         try {
             const token = await getAuthToken();
             const res = await fetch(`${API_BASE}/bids/${bidId}`, {
+                cache: 'no-store',
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             if (!res.ok) throw new Error('공고 조회 실패');
@@ -1051,9 +1154,9 @@ const app = {
             document.getElementById('formClientName').value = bid.client_name || '';
             document.getElementById('formBidType').value = bid.bid_type || '공개 입찰';
             document.getElementById('formUrgency').value = bid.urgency || '일반';
-            document.getElementById('formIssueDate').value = (bid.issue_date || '').slice(0, 16);
-            document.getElementById('formBidDeadline').value = (bid.bid_deadline || '').slice(0, 16);
-            document.getElementById('formDeliveryDeadline').value = (bid.delivery_deadline || '').slice(0, 16);
+            this.setModalDateTime('formIssueDate', bid.issue_date);
+            this.setModalDateTime('formBidDeadline', bid.bid_deadline);
+            this.setModalDateTime('formDeliveryDeadline', bid.delivery_deadline);
             document.getElementById('formStatus').value = bid.status || '입찰중';
             document.getElementById('formDeliveryAddress').value = bid.delivery_address || '';
             document.getElementById('formDeliveryCondition').value = bid.delivery_condition || '하차도';
@@ -1824,6 +1927,7 @@ const app = {
             document.getElementById('formTitle').focus();
             return;
         }
+        if (!this.validateModalDateTimes()) return;
 
         const items = [];
         const rows = document.querySelectorAll('#itemsInputTbody tr');
@@ -2753,6 +2857,7 @@ const app = {
             });
         });
 
+        ['formIssueDate', 'formBidDeadline', 'formDeliveryDeadline'].forEach(id => this.syncModalDateTime(id, null, 'sync'));
         const bid = {
             id: document.getElementById('editBidId').value || '',
             title,
@@ -3034,6 +3139,7 @@ const app = {
 
             for (const [bidId, newItems] of itemsByBidId.entries()) {
                 const detailRes = await fetch(`${API_BASE}/bids/${encodeURIComponent(bidId)}`, {
+                    cache: 'no-store',
                     headers: { 'Authorization': `Bearer ${token}` }
                 });
                 if (!detailRes.ok) continue;
@@ -3166,6 +3272,7 @@ const app = {
             const token = await getAuthToken();
             const records = await Promise.all(orderedIds.map(async (id) => {
                 const res = await fetch(`${API_BASE}/bids/${encodeURIComponent(id)}`, {
+                    cache: 'no-store',
                     headers: { 'Authorization': `Bearer ${token}` }
                 });
                 if (!res.ok) throw new Error(`공고(${id}) 상세 조회 실패`);
@@ -3236,6 +3343,7 @@ const app = {
             const token = await getAuthToken();
             const results = await Promise.all(orderedIds.map(async (id) => {
                 const res = await fetch(`${API_BASE}/bids/${encodeURIComponent(id)}`, {
+                    cache: 'no-store',
                     headers: { 'Authorization': `Bearer ${token}` }
                 });
                 if (!res.ok) throw new Error(`공고(${id}) 상세 조회 실패`);
@@ -3313,6 +3421,7 @@ const app = {
             });
         });
 
+        ['formIssueDate', 'formBidDeadline', 'formDeliveryDeadline'].forEach(id => this.syncModalDateTime(id, null, 'sync'));
         const profitRate = totalBuyCost > 0 ? Number(((totalProfit / totalBuyCost) * 100).toFixed(2)) : 0;
         const bid = {
             id: document.getElementById('editBidId').value || '작성중 전표',
